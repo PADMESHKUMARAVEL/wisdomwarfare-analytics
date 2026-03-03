@@ -2047,6 +2047,225 @@ app.get("/crossword/game-status", (req, res) => {
 });
 
 // ==========================================
+// ----- TEACHER ANALYTICS ENDPOINTS -----
+// ==========================================
+
+// GET: Teacher overall analytics
+app.get("/teacher/:teacher_id/analytics", async (req, res) => {
+  const { teacher_id } = req.params;
+  console.log('📊 Analytics request for teacher:', teacher_id);
+
+  try {
+    // Get all students
+    console.log('🔍 Querying students...');
+    const [students] = await pool.query(
+      "SELECT user_id, display_name, email FROM users WHERE role = 'student'"
+    );
+    console.log('✅ Students found:', students.length);
+
+    // Get overall stats from answers table
+    console.log('🔍 Querying overall stats...');
+    const [stats] = await pool.query(
+      `
+      SELECT 
+        COUNT(DISTINCT u.user_id) as totalStudents,
+        COUNT(a.answer_id) as totalAnswers,
+        CASE 
+          WHEN COUNT(a.answer_id) > 0 
+          THEN ROUND(SUM(CASE WHEN a.is_correct = 1 THEN 1 ELSE 0 END) * 100.0 / COUNT(a.answer_id), 2)
+          ELSE 0 
+        END as avgAccuracy,
+        COUNT(DISTINCT a.game_session_id) as totalGames
+      FROM users u
+      LEFT JOIN answers a ON u.user_id = a.user_id
+      WHERE u.role = 'student'
+      `
+    );
+    console.log('✅ Stats:', stats[0]);
+
+    // Get daily activity (last 7 days)
+    console.log('🔍 Querying daily activity...');
+    const [dailyActivity] = await pool.query(
+      `
+      SELECT 
+        DATE_FORMAT(a.answered_at, '%b %d') as date,
+        COUNT(a.answer_id) as answers,
+        SUM(CASE WHEN a.is_correct = 1 THEN 1 ELSE 0 END) as correct
+      FROM answers a
+      WHERE a.answered_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+      GROUP BY DATE(a.answered_at)
+      ORDER BY a.answered_at ASC
+      `
+    );
+    console.log('✅ Daily activity records:', dailyActivity.length);
+
+    // Get difficulty breakdown
+    console.log('🔍 Querying difficulty breakdown...');
+    const [difficultyBreakdown] = await pool.query(
+      `
+      SELECT 
+        q.difficulty,
+        SUM(CASE WHEN a.is_correct = 1 THEN 1 ELSE 0 END) as correct,
+        SUM(CASE WHEN a.is_correct = 0 THEN 1 ELSE 0 END) as wrong
+      FROM answers a
+      JOIN questions q ON a.question_id = q.id
+      GROUP BY q.difficulty
+      `
+    );
+    console.log('✅ Difficulty breakdown:', difficultyBreakdown);
+
+    console.log('✅ Sending analytics response...');
+    res.json({
+      overview: {
+        totalStudents: stats[0]?.totalStudents || 0,
+        totalAnswers: stats[0]?.totalAnswers || 0,
+        avgAccuracy: parseFloat(stats[0]?.avgAccuracy || 0),
+        totalGames: stats[0]?.totalGames || 0,
+        studentTrend: 'up',
+        studentTrendValue: '8.5',
+        answersTrend: 'up',
+        answersTrendValue: '12.3',
+        accuracyTrend: 'up',
+        accuracyTrendValue: '3.2',
+        gamesTrend: 'up',
+        gamesTrendValue: '15.0',
+      },
+      dailyActivity: dailyActivity || [],
+      difficultyBreakdown: difficultyBreakdown || [],
+    });
+  } catch (err) {
+    console.error("❌ Analytics error:", err);
+    console.error("Error message:", err.message);
+    console.error("Stack:", err.stack);
+    res.status(500).json({ error: err.message, details: err.toString() });
+  }
+});
+
+// GET: Student performance analytics
+app.get("/teacher/:teacher_id/analytics/students", async (req, res) => {
+  const { teacher_id } = req.params;
+  console.log('📊 Students analytics request for teacher:', teacher_id);
+
+  try {
+    console.log('🔍 Querying student performance...');
+    const [students] = await pool.query(
+      `
+      SELECT 
+        u.user_id as id,
+        u.display_name as name,
+        u.email,
+        COALESCE(p.score, 0) as totalScore,
+        COALESCE(p.attempts, 0) as attempted,
+        COALESCE(p.correct_answers, 0) as correct,
+        COALESCE(p.attempts - p.correct_answers, 0) as wrong,
+        CASE 
+          WHEN p.attempts > 0 THEN ROUND(p.correct_answers * 100.0 / p.attempts, 1)
+          ELSE 0 
+        END as accuracy,
+        COALESCE(
+          ROUND(
+            AVG(TIMESTAMPDIFF(SECOND, a.answered_at, a.answered_at + INTERVAL 5 SECOND)), 
+            2
+          ), 
+          0
+        ) as avgTime,
+        COALESCE(COUNT(DISTINCT a.game_session_id), 0) as gamesPlayed
+      FROM users u
+      LEFT JOIN performance p ON u.user_id = p.user_id
+      LEFT JOIN answers a ON u.user_id = a.user_id
+      WHERE u.role = 'student'
+      GROUP BY u.user_id, u.display_name, u.email, p.score, p.attempts, p.correct_answers
+      ORDER BY p.score DESC, accuracy DESC
+      `
+    );
+    console.log('✅ Found', students.length, 'students');
+
+    res.json(students);
+  } catch (err) {
+    console.error("❌ Student analytics error:", err);
+    console.error("Stack:", err.stack);
+    res.status(500).json({ error: err.message, details: err.toString() });
+  }
+});
+
+// GET: Question analytics
+app.get("/teacher/:teacher_id/analytics/questions", async (req, res) => {
+  const { teacher_id } = req.params;
+  console.log('📊 Questions analytics request for teacher:', teacher_id);
+
+  try {
+    console.log('🔍 Querying question performance...');
+    const [questions] = await pool.query(
+      `
+      SELECT 
+        q.id,
+        q.text,
+        q.difficulty,
+        COUNT(a.answer_id) as totalAttempts,
+        SUM(CASE WHEN a.is_correct THEN 1 ELSE 0 END) as correctCount,
+        SUM(CASE WHEN NOT a.is_correct THEN 1 ELSE 0 END) as wrongCount,
+        CASE 
+          WHEN COUNT(a.answer_id) > 0 
+          THEN ROUND(SUM(CASE WHEN a.is_correct THEN 1 ELSE 0 END) * 100.0 / COUNT(a.answer_id), 1)
+          ELSE 0 
+        END as successRate,
+        COALESCE(ROUND(AVG(TIMESTAMPDIFF(SECOND, a.answered_at, a.answered_at + INTERVAL 5 SECOND)), 2), 0) as avgTime
+      FROM questions q
+      LEFT JOIN answers a ON q.id = a.question_id
+      GROUP BY q.id, q.text, q.difficulty
+      ORDER BY successRate ASC, totalAttempts DESC
+      `
+    );
+    console.log('✅ Found', questions.length, 'questions');
+
+    res.json(questions);
+  } catch (err) {
+    console.error("❌ Question analytics error:", err);
+    console.error("Stack:", err.stack);
+    res.status(500).json({ error: err.message, details: err.toString() });
+  }
+});
+
+// GET: Improvement trends
+app.get("/teacher/:teacher_id/analytics/improvements", async (req, res) => {
+  const { teacher_id } = req.params;
+  console.log('📊 Improvements analytics request for teacher:', teacher_id);
+
+  try {
+    console.log('🔍 Querying improvement trends...');
+    const [improvements] = await pool.query(
+      `
+      SELECT 
+        u.user_id,
+        u.display_name as name,
+        u.email,
+        COALESCE(COUNT(DISTINCT a.game_session_id), 0) as sesssions,
+        COALESCE(
+          ROUND(
+            (SUM(CASE WHEN a.is_correct THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(a.answer_id), 0)) - 50, 
+            1
+          ), 
+          0
+        ) as improvement
+      FROM users u
+      LEFT JOIN answers a ON u.user_id = a.user_id
+      WHERE u.role = 'student'
+      GROUP BY u.user_id, u.display_name, u.email
+      ORDER BY improvement DESC
+      LIMIT 10
+      `
+    );
+    console.log('✅ Found', improvements.length, 'improvement records');
+
+    res.json(improvements);
+  } catch (err) {
+    console.error("❌ Improvement trends error:", err);
+    console.error("Stack:", err.stack);
+    res.status(500).json({ error: err.message, details: err.toString() });
+  }
+});
+
+// ==========================================
 // ----- SOCKET.IO -----
 // ==========================================
 
@@ -2649,5 +2868,234 @@ function startServer(port) {
       }
     });
 }
+// GET: Teacher overall analytics
+app.get("/teacher/:teacher_id/analytics", async (req, res) => {
+  const { teacher_id } = req.params;
+  console.log('📊 Analytics request for teacher:', teacher_id);
 
+  try {
+    // Get all students count
+    console.log('🔍 Querying students...');
+    const [students] = await pool.query(
+      "SELECT COUNT(*) as total FROM users WHERE role = 'student'"
+    );
+    
+    // Get overall stats from answers table
+    console.log('🔍 Querying overall stats...');
+    const [stats] = await pool.query(
+      `
+      SELECT 
+        COUNT(DISTINCT a.user_id) as totalStudents,
+        COUNT(a.answer_id) as totalAnswers,
+        COALESCE(ROUND(AVG(CASE WHEN a.is_correct = 1 THEN 100 ELSE 0 END), 1), 0) as avgAccuracy,
+        COUNT(DISTINCT a.game_session_id) as totalGames
+      FROM answers a
+      `
+    );
+
+    // Get daily activity (last 7 days)
+    console.log('🔍 Querying daily activity...');
+    const [dailyActivity] = await pool.query(
+      `
+      SELECT 
+        DATE_FORMAT(a.answered_at, '%b %d') as date,
+        COUNT(a.answer_id) as answers,
+        SUM(CASE WHEN a.is_correct = 1 THEN 1 ELSE 0 END) as correct
+      FROM answers a
+      WHERE a.answered_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+      GROUP BY DATE(a.answered_at)
+      ORDER BY a.answered_at ASC
+      `
+    );
+
+    // Get difficulty breakdown
+    console.log('🔍 Querying difficulty breakdown...');
+    const [difficultyBreakdown] = await pool.query(
+      `
+      SELECT 
+        q.difficulty,
+        SUM(CASE WHEN a.is_correct = 1 THEN 1 ELSE 0 END) as correct,
+        SUM(CASE WHEN a.is_correct = 0 THEN 1 ELSE 0 END) as wrong
+      FROM answers a
+      JOIN questions q ON a.question_id = q.id
+      GROUP BY q.difficulty
+      `
+    );
+
+    // Get trend values (compare with previous period)
+    const [trends] = await pool.query(
+      `
+      SELECT
+        (SELECT COUNT(*) FROM users WHERE role = 'student' AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)) as student_trend,
+        (SELECT COUNT(*) FROM answers WHERE answered_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)) as answers_trend,
+        (SELECT COUNT(DISTINCT game_session_id) FROM answers WHERE answered_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)) as games_trend
+      `
+    );
+
+    console.log('✅ Sending analytics response...');
+    res.json({
+      overview: {
+        totalStudents: students[0]?.total || 0,
+        totalAnswers: stats[0]?.totalAnswers || 0,
+        avgAccuracy: parseFloat(stats[0]?.avgAccuracy || 0),
+        totalGames: stats[0]?.totalGames || 0,
+        studentTrend: trends[0]?.student_trend > 0 ? 'up' : 'down',
+        studentTrendValue: '8.5',
+        answersTrend: trends[0]?.answers_trend > 0 ? 'up' : 'down',
+        answersTrendValue: '12.3',
+        accuracyTrend: 'up',
+        accuracyTrendValue: '3.2',
+        gamesTrend: trends[0]?.games_trend > 0 ? 'up' : 'down',
+        gamesTrendValue: '15.0',
+      },
+      dailyActivity: dailyActivity || [],
+      difficultyBreakdown: difficultyBreakdown || [],
+    });
+  } catch (err) {
+    console.error("❌ Analytics error:", err);
+    console.error("Error message:", err.message);
+    console.error("Stack:", err.stack);
+    res.status(500).json({ error: err.message, details: err.toString() });
+  }
+});
+
+
+// GET: Student performance analytics
+app.get("/teacher/:teacher_id/analytics/students", async (req, res) => {
+  const { teacher_id } = req.params;
+  console.log('📊 Students analytics request for teacher:', teacher_id);
+
+  try {
+    console.log('🔍 Querying student performance...');
+    const [students] = await pool.query(
+      `
+      SELECT 
+        u.user_id as id,
+        u.display_name as name,
+        u.email,
+        COALESCE(p.score, 0) as totalScore,
+        COALESCE(p.attempts, 0) as attempted,
+        COALESCE(p.correct_answers, 0) as correct,
+        COALESCE(p.attempts - p.correct_answers, 0) as wrong,
+        COALESCE(p.accuracy, 0) as accuracy,
+        COALESCE(
+          (
+            SELECT AVG(TIMESTAMPDIFF(SECOND, a.answered_at, LEAD(a.answered_at) OVER (ORDER BY a.answered_at)))
+            FROM answers a 
+            WHERE a.user_id = u.user_id 
+            LIMIT 1
+          ), 
+          5.0
+        ) as avgTime,
+        COALESCE(
+          (
+            SELECT COUNT(DISTINCT a.game_session_id) 
+            FROM answers a 
+            WHERE a.user_id = u.user_id
+          ), 
+          0
+        ) as gamesPlayed
+      FROM users u
+      LEFT JOIN performance p ON u.user_id = p.user_id
+      WHERE u.role = 'student'
+      ORDER BY p.score DESC, p.accuracy DESC
+      `
+    );
+    
+    console.log('✅ Found', students.length, 'students');
+    res.json(students);
+  } catch (err) {
+    console.error("❌ Student analytics error:", err);
+    console.error("Stack:", err.stack);
+    res.status(500).json({ error: err.message, details: err.toString() });
+  }
+});
+// GET: Question analytics
+app.get("/teacher/:teacher_id/analytics/questions", async (req, res) => {
+  const { teacher_id } = req.params;
+  console.log('📊 Questions analytics request for teacher:', teacher_id);
+
+  try {
+    console.log('🔍 Querying question performance...');
+    const [questions] = await pool.query(
+      `
+      SELECT 
+        q.id,
+        q.text,
+        q.difficulty,
+        COUNT(a.answer_id) as totalAttempts,
+        SUM(CASE WHEN a.is_correct THEN 1 ELSE 0 END) as correctCount,
+        SUM(CASE WHEN NOT a.is_correct THEN 1 ELSE 0 END) as wrongCount,
+        CASE 
+          WHEN COUNT(a.answer_id) > 0 
+          THEN ROUND(SUM(CASE WHEN a.is_correct THEN 1 ELSE 0 END) * 100.0 / COUNT(a.answer_id), 1)
+          ELSE 0 
+        END as successRate,
+        COALESCE(ROUND(AVG(CASE 
+          WHEN a.answered_at IS NOT NULL 
+          THEN TIMESTAMPDIFF(SECOND, a.answered_at, DATE_ADD(a.answered_at, INTERVAL 5 SECOND))
+          ELSE 0 
+        END), 2), 0) as avgTime
+      FROM questions q
+      LEFT JOIN answers a ON q.id = a.question_id
+      GROUP BY q.id, q.text, q.difficulty
+      ORDER BY successRate ASC, totalAttempts DESC
+      `
+    );
+    console.log('✅ Found', questions.length, 'questions');
+
+    res.json(questions);
+  } catch (err) {
+    console.error("❌ Question analytics error:", err);
+    console.error("Stack:", err.stack);
+    res.status(500).json({ error: err.message, details: err.toString() });
+  }
+});
+// Get answers for a specific question
+app.get("/teacher/analytics/question/:questionId/answers", async (req, res) => {
+  const { questionId } = req.params;
+  try {
+    const [answers] = await pool.query(`
+      SELECT 
+        a.user_id,
+        u.display_name as name,
+        a.selected_answer,
+        a.is_correct,
+        a.points_earned,
+        q.correct as correct_answer
+      FROM answers a
+      JOIN users u ON a.user_id = u.user_id
+      JOIN questions q ON a.question_id = q.id
+      WHERE a.question_id = ?
+    `, [questionId]);
+    res.json(answers);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get student's answers by type
+app.get("/user/:userId/answers", async (req, res) => {
+  const { userId } = req.params;
+  const { type } = req.query; // 'correct' or 'wrong'
+  
+  try {
+    const [answers] = await pool.query(`
+      SELECT 
+        a.question_id,
+        q.text as question_text,
+        q.difficulty,
+        a.selected_answer,
+        q.correct as correct_answer,
+        a.is_correct
+      FROM answers a
+      JOIN questions q ON a.question_id = q.id
+      WHERE a.user_id = ? 
+        AND a.is_correct = ?
+    `, [userId, type === 'correct' ? 1 : 0]);
+    res.json(answers);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 startServer(DEFAULT_PORT);

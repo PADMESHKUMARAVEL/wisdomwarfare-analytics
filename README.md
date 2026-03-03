@@ -1,1 +1,2 @@
 # Wisdom-Warfare 
+"# wisdomwarfare-analytics" 

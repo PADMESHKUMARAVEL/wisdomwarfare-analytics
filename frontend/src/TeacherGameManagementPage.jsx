@@ -1,5 +1,6 @@
 // TeacherGameManagementPage.js
 import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { io } from "socket.io-client";
 import { formatAccuracy, formatScore } from "./utils/helpers";import {
@@ -914,6 +915,7 @@ function TeacherGameCard({
   sendingLink,
   starting,
 }) {
+  const navigate = useNavigate();
   const hasGameCode = !!teacherGame?.game_code;
   const startDisabled = starting || !hasGameCode;
 
@@ -959,6 +961,13 @@ function TeacherGameCard({
               className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold transition-colors shadow-lg"
             >
               📥 Download Results
+            </button>
+
+            <button
+              onClick={() => navigate("/teacher-analytics")}
+              className="w-full py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold transition-colors shadow-lg"
+            >
+              📊 View Analytics
             </button>
           </>
         )}
@@ -1027,6 +1036,7 @@ function TeacherGameCard({
    ---------------------------------------------------- */
 
 function TeacherGameManagementPage() {
+  const navigate = useNavigate();
   const [showTopPlayersModal, setShowTopPlayersModal] = useState(false);
   const [showUploadQsModal, setShowUploadQsModal] = useState(false);
   const [showManualQsModal, setShowManualQsModal] = useState(false);

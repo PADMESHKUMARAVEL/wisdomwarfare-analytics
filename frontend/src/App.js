@@ -11,6 +11,7 @@ import {
 import WelcomePage from "./WelcomePage";
 import GamePage from "./GamePage";
 import TeacherGameManagementPage from "./TeacherGameManagementPage";
+import TeacherAnalyticsDashboard from "./components/TeacherAnalyticsDashboard/TeacherAnalyticsDashboard";
 import GameUI from "./components/GameUI/GameUI";
 import StudentDashboard from "./components/StudentDashboard/StudentDashboard";
 import "./App.css";
@@ -281,6 +282,11 @@ function AppRouterContainer() {
       <Route
         path="/teacher-game-management"
         element={<TeacherGameManagementPage />}
+      />
+
+      <Route
+        path="/teacher-analytics"
+        element={<TeacherAnalyticsDashboard teacherId={user?.user_id} onLogout={handleLogout} />}
       />
 
       <Route
